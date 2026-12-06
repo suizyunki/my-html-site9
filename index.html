@@ -1,0 +1,2345 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="三体・立体水準儀">
+  <meta name="theme-color" content="#000000">
+  <title>三体・立体水準儀 / TRISOLARIS SPATIAL LEVEL</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg: #03050a;
+      --fg: #f8fafc;
+      --muted: rgba(203, 213, 225, 0.65);
+      --level: #34c759;
+      --ref: #ff3b30;
+      --alpha: #38f2ff;
+      --beta: #ffd166;
+      --gamma: #ff3b7a;
+      --glass: rgba(12, 16, 28, 0.62);
+      --glass-strong: rgba(16, 21, 36, 0.86);
+      --border: rgba(255, 255, 255, 0.12);
+      --border-hi: rgba(255, 255, 255, 0.24);
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+      color-scheme: dark;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font);
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      overscroll-behavior: none;
+    }
+
+    [hidden] { display: none !important; }
+
+    /* Rear AR Camera */
+    #cam {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+      display: none;
+      z-index: 0;
+    }
+    body.ar #cam { display: block; }
+
+    /* Main App Container with subtle obsidian instrumentation grid */
+    #app {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(circle at 50% 48%, rgba(28, 38, 66, 0.28) 0%, rgba(3, 5, 10, 0.96) 72%),
+        linear-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+      background-size: 100% 100%, 44px 44px, 44px 44px;
+      background-position: center center;
+      transition: background-color 0.35s ease;
+      z-index: 1;
+    }
+
+    body.ar #app {
+      background-color: transparent !important;
+      background-image: none !important;
+    }
+
+    /* Subtle resonance tint on app edges */
+    #app.level::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      box-shadow: inset 0 0 80px rgba(52, 199, 89, 0.22);
+      z-index: 2;
+    }
+
+    /* Glassmorphic Utility */
+    .glass {
+      background: var(--glass);
+      backdrop-filter: blur(18px) saturate(135%);
+      -webkit-backdrop-filter: blur(18px) saturate(135%);
+      border: 1px solid var(--border);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    }
+
+    /* Top HUD (#read) */
+    #read {
+      position: relative;
+      z-index: 10;
+      flex: none;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    .hud-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      width: 100%;
+      max-width: 520px;
+    }
+
+    .telemetry-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .telemetry-bar b {
+      color: #fff;
+      font-weight: 600;
+      margin-left: 3px;
+      font-family: var(--mono);
+    }
+
+    .sensor-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      letter-spacing: 0.04em;
+      color: #cbd5e1;
+    }
+    .sensor-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #38f2ff;
+      box-shadow: 0 0 8px #38f2ff;
+    }
+    .sensor-badge.demo .sensor-dot {
+      background: #ffd166;
+      box-shadow: 0 0 8px #ffd166;
+    }
+
+    /* Edge inclination pills (α-β, β-γ, γ-α) */
+    .edge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: rgba(241, 245, 249, 0.85);
+      transition: border-color 0.2s, background-color 0.2s, box-shadow 0.2s, color 0.2s;
+    }
+    .edge-pill .dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .edge-pill .d {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+    }
+    .edge-pill b {
+      font-family: var(--mono);
+      font-weight: 500;
+      min-width: 3.4em;
+      text-align: right;
+    }
+    .edge-pill.res {
+      background: rgba(52, 199, 89, 0.24);
+      border-color: rgba(110, 255, 160, 0.75);
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(52, 199, 89, 0.45);
+    }
+
+    #mode {
+      font-size: 11.5px;
+      color: rgba(226, 232, 240, 0.72);
+      letter-spacing: 0.06em;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+      transition: color 0.2s;
+    }
+    #mode.hit {
+      color: #86efac;
+      font-weight: 600;
+      text-shadow: 0 0 12px rgba(52, 199, 89, 0.7);
+    }
+
+    /* 3D Stage */
+    #stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      touch-action: none;
+      cursor: grab;
+      z-index: 3;
+    }
+    #stage:active { cursor: grabbing; }
+
+    #cv {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #demoNote {
+      position: absolute;
+      top: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      color: #fde68a;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 6;
+    }
+
+    #hint {
+      position: absolute;
+      bottom: 8px;
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: 11.5px;
+      color: rgba(226, 232, 240, 0.68);
+      pointer-events: none;
+      transition: opacity 0.6s ease;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+      z-index: 6;
+    }
+    #hint.gone { opacity: 0; }
+
+    /* Stacked Reference Chips */
+    #refs {
+      position: absolute;
+      left: 12px;
+      bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+      z-index: 8;
+    }
+    #refs .acts {
+      display: flex;
+      gap: 6px;
+    }
+    #refs .acts button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--glass-strong);
+      color: #fff;
+      font: 500 11.5px var(--font);
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    /* Bottom Glassmorphic Dock (#bar) */
+    #bar {
+      position: relative;
+      z-index: 10;
+      flex: none;
+      padding: 6px 10px calc(12px + env(safe-area-inset-bottom, 0px));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 7px;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    .dock-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      max-width: 460px;
+    }
+
+    .seg-pill {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 999px;
+      gap: 2px;
+    }
+
+    .seg-pill button {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: rgba(226, 232, 240, 0.78);
+      font: 500 12px var(--font);
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.22s ease;
+    }
+
+    .seg-pill button[aria-pressed="true"] {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.28);
+      color: #fff;
+      box-shadow: 0 0 12px rgba(255, 255, 255, 0.12);
+    }
+
+    .seg-pill button[data-focus="alpha"][aria-pressed="true"] {
+      background: rgba(56, 242, 255, 0.2);
+      border-color: rgba(56, 242, 255, 0.6);
+      color: #e0fcff;
+    }
+    .seg-pill button[data-focus="beta"][aria-pressed="true"] {
+      background: rgba(255, 209, 102, 0.2);
+      border-color: rgba(255, 209, 102, 0.6);
+      color: #fff8e1;
+    }
+    .seg-pill button[data-focus="gamma"][aria-pressed="true"] {
+      background: rgba(255, 59, 122, 0.2);
+      border-color: rgba(255, 59, 122, 0.6);
+      color: #ffe4ed;
+    }
+
+    .dot-sm {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .dock-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      color: #e2e8f0;
+      font: 500 12px var(--font);
+      padding: 8px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      transition: all 0.2s ease;
+    }
+    .dock-btn:active { transform: scale(0.95); }
+    .dock-btn.on {
+      background: rgba(56, 242, 255, 0.18);
+      border-color: rgba(56, 242, 255, 0.55);
+      color: #fff;
+    }
+    .dock-btn.ar-on {
+      background: rgba(52, 199, 89, 0.85);
+      border-color: rgba(134, 239, 172, 0.9);
+      color: #031508;
+      font-weight: 700;
+    }
+
+    /* Zen Mode */
+    body.zen #read,
+    body.zen #bar,
+    body.zen #refs,
+    body.zen #hint,
+    body.zen #demoNote {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #zenRestore {
+      position: fixed;
+      top: calc(12px + env(safe-area-inset-top, 0px));
+      right: 12px;
+      z-index: 30;
+      appearance: none;
+      border: 1px solid var(--border-hi);
+      background: var(--glass-strong);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      color: #fff;
+      font: 500 12px var(--font);
+      padding: 7px 13px;
+      border-radius: 999px;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+    body.zen #zenRestore {
+      opacity: 0.85;
+      pointer-events: auto;
+    }
+
+    /* Slide-Up Settings Sheet (#sheet) */
+    #sheet {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: rgba(0, 0, 0, 0.58);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+
+    #sheet .card {
+      width: min(480px, 100%);
+      max-height: 82vh;
+      background: var(--glass-strong);
+      backdrop-filter: blur(24px) saturate(140%);
+      -webkit-backdrop-filter: blur(24px) saturate(140%);
+      border-top: 1px solid var(--border-hi);
+      border-radius: 24px 24px 0 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.7);
+    }
+
+    .sheet-head {
+      padding: 12px 18px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sheet-head h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+    }
+    .sheet-close {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      font-size: 16px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .sheet-body {
+      padding: 16px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .sec {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .sec-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12px;
+      font-weight: 600;
+      color: #cbd5e1;
+      letter-spacing: 0.04em;
+    }
+    .sec-title span:last-child {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--alpha);
+      font-weight: 400;
+    }
+
+    .seg-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .seg-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
+    .seg-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+
+    .opt-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: #cbd5e1;
+      font: 500 12px var(--font);
+      padding: 8px 6px;
+      border-radius: 12px;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.18s ease;
+    }
+    .opt-btn[aria-pressed="true"],
+    .opt-btn.on {
+      background: rgba(56, 242, 255, 0.18);
+      border-color: rgba(56, 242, 255, 0.58);
+      color: #fff;
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .slider-row label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: #94a3b8;
+    }
+    .slider-row label b {
+      font-family: var(--mono);
+      color: #e2e8f0;
+      font-weight: 500;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #fff;
+      border: 2px solid #0b1120;
+      box-shadow: 0 0 10px rgba(56, 242, 255, 0.65);
+      cursor: pointer;
+    }
+
+    .target-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    #tIn {
+      flex: 1;
+      min-width: 0;
+      font: 400 20px var(--mono);
+      color: #fff;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 7px 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    #tIn:focus {
+      outline: none;
+      border-color: var(--alpha);
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .chip-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      font: 500 11.5px var(--font);
+      padding: 6px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      color: #e2e8f0;
+      cursor: pointer;
+    }
+    .toggle-row small {
+      display: block;
+      font-size: 10.5px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+
+    /* Start Gate */
+    #gate {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      padding: 24px;
+      text-align: center;
+      background: radial-gradient(circle at 50% 45%, rgba(12, 20, 42, 0.92), rgba(3, 5, 10, 0.96));
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      cursor: pointer;
+    }
+    #gate h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+    }
+    #gate .sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      letter-spacing: 0.24em;
+      color: var(--alpha);
+      margin-top: -12px;
+    }
+    #gate p {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.75;
+      color: #cbd5e1;
+      max-width: 24em;
+    }
+    #start {
+      display: inline-block;
+      background: linear-gradient(135deg, #ffffff, #cbd5e1);
+      color: #03050a;
+      font: 700 15px var(--font);
+      letter-spacing: 0.08em;
+      padding: 13px 36px;
+      border-radius: 999px;
+      box-shadow: 0 0 28px rgba(56, 242, 255, 0.32);
+    }
+
+    @media (orientation: landscape) and (max-height: 520px) {
+      #read { padding-top: 6px; gap: 3px; }
+      #bar { padding-bottom: 6px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Rear Camera Video for AR Mode -->
+  <video id="cam" playsinline muted autoplay aria-hidden="true"></video>
+
+  <div id="app">
+    <!-- Top Telemetry HUD -->
+    <header id="read" aria-live="off">
+      <div class="hud-row">
+        <div class="telemetry-bar glass">
+          <span>左右<b id="ax">0.0°</b></span>
+          <span>前後<b id="ay">0.0°</b></span>
+          <span>面傾角<b id="planeAng">0.0°</b></span>
+        </div>
+        <div id="sensorBadge" class="sensor-badge glass demo">
+          <span class="sensor-dot"></span>
+          <span id="sensorTxt">デモ操作</span>
+        </div>
+      </div>
+
+      <div class="hud-row">
+        <div id="pillAB" class="edge-pill glass">
+          <span class="dots"><i class="d" style="background:var(--alpha)"></i><i class="d" style="background:var(--beta)"></i></span>
+          <span>αβ</span><b id="angAB">0.0°</b>
+        </div>
+        <div id="pillBC" class="edge-pill glass">
+          <span class="dots"><i class="d" style="background:var(--beta)"></i><i class="d" style="background:var(--gamma)"></i></span>
+          <span>βγ</span><b id="angBC">0.0°</b>
+        </div>
+        <div id="pillCA" class="edge-pill glass">
+          <span class="dots"><i class="d" style="background:var(--gamma)"></i><i class="d" style="background:var(--alpha)"></i></span>
+          <span>γα</span><b id="angCA">0.0°</b>
+        </div>
+      </div>
+
+      <div id="mode">平置き ・ 空間ポテンシャル連動</div>
+    </header>
+
+    <!-- 3D Spatial Window Stage -->
+    <main id="stage" aria-label="三体・立体水準儀 3Dビュー">
+      <canvas id="cv"></canvas>
+      <div id="demoNote" class="glass" hidden>デモモード：ドラッグで360°回転＆傾き干渉</div>
+      <div id="hint">スマホを傾けると重力が歪み、3星の光膜軌道が変化します</div>
+      <div id="refs" hidden></div>
+    </main>
+
+    <!-- Bottom Glassmorphic Dock -->
+    <nav id="bar">
+      <div class="dock-row">
+        <div class="seg-pill glass" role="group" aria-label="視点フォーカス">
+          <button type="button" data-focus="all" aria-pressed="true">全体</button>
+          <button type="button" data-focus="alpha" aria-pressed="false"><i class="dot-sm" style="background:var(--alpha)"></i>α</button>
+          <button type="button" data-focus="beta" aria-pressed="false"><i class="dot-sm" style="background:var(--beta)"></i>β</button>
+          <button type="button" data-focus="gamma" aria-pressed="false"><i class="dot-sm" style="background:var(--gamma)"></i>γ</button>
+        </div>
+      </div>
+
+      <div class="dock-row">
+        <button id="veilBtn" class="dock-btn on" type="button">光膜</button>
+        <button id="arBtn" class="dock-btn" type="button" aria-pressed="false">📷 AR</button>
+        <button id="resetBtn" class="dock-btn" type="button">再生成</button>
+        <button id="settingsBtn" class="dock-btn" type="button" aria-haspopup="dialog">設定</button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- Zen Mode Restore Button -->
+  <button id="zenRestore" type="button">UIを表示</button>
+
+  <!-- Settings Bottom Sheet -->
+  <div id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="card">
+      <div class="sheet-head">
+        <h2 id="sheetTitle">三体・立体水準儀 設定</h2>
+        <button id="sheetClose" class="sheet-close" type="button" aria-label="閉じる">×</button>
+      </div>
+      <div class="sheet-body">
+
+        <!-- 1. Phone-Tilt Spatial Potential -->
+        <section class="sec">
+          <div class="sec-title">
+            <span>傾き干渉（空間ポテンシャル）</span>
+            <span id="potVal">標準 (1.00)</span>
+          </div>
+          <div class="seg-grid" id="potSeg">
+            <button type="button" class="opt-btn" data-pot="0" aria-pressed="false">オフ</button>
+            <button type="button" class="opt-btn" data-pot="0.5" aria-pressed="false">弱</button>
+            <button type="button" class="opt-btn" data-pot="1.0" aria-pressed="true">標準</button>
+            <button type="button" class="opt-btn" data-pot="1.8" aria-pressed="false">強</button>
+          </div>
+          <div class="slider-row">
+            <label>微調整 <b id="potSliderLbl">1.00</b></label>
+            <input id="potSlider" type="range" min="0" max="2.4" step="0.05" value="1.0">
+          </div>
+        </section>
+
+        <!-- 2. Planar Veil Controls -->
+        <section class="sec">
+          <div class="sec-title">
+            <span>光膜ヴェール（平面軌跡）</span>
+            <span id="veilModeLbl">光膜ヴェール</span>
+          </div>
+          <div class="slider-row">
+            <label>軌跡の余韻（フレーム数） <b id="veilLenLbl">150</b></label>
+            <input id="veilLenSlider" type="range" min="30" max="200" step="5" value="150">
+          </div>
+          <div class="slider-row">
+            <label>光膜の濃さ <b id="veilOpLbl">0.85</b></label>
+            <input id="veilOpSlider" type="range" min="0.2" max="1.5" step="0.05" value="0.85">
+          </div>
+        </section>
+
+        <!-- 3. Orbital Presets -->
+        <section class="sec">
+          <div class="sec-title">
+            <span>軌道プリセット</span>
+            <span id="presetLbl">立体カオス</span>
+          </div>
+          <div class="seg-grid cols-2" id="presetSeg">
+            <button type="button" class="opt-btn" data-preset="chaos" aria-pressed="true">立体カオス</button>
+            <button type="button" class="opt-btn" data-preset="figure8" aria-pressed="false">8の字共鳴</button>
+            <button type="button" class="opt-btn" data-preset="binary" aria-pressed="false">双極スイング</button>
+            <button type="button" class="opt-btn" data-preset="waltz" aria-pressed="false">静謐ワルツ</button>
+          </div>
+        </section>
+
+        <!-- 4. Clinometer Settings -->
+        <section class="sec">
+          <div class="sec-title">
+            <span>水準器・単位＆目標角度</span>
+            <span id="targetLbl">目標なし</span>
+          </div>
+          <div class="seg-grid cols-3" id="unitSeg">
+            <button type="button" class="opt-btn" data-u="deg" aria-pressed="true">°</button>
+            <button type="button" class="opt-btn" data-u="pct" aria-pressed="false">%</button>
+            <button type="button" class="opt-btn" data-u="mmm" aria-pressed="false">mm/m</button>
+          </div>
+          <div class="target-row">
+            <input id="tIn" type="number" inputmode="decimal" step="0.1" min="0" placeholder="目標角度">
+            <button id="tSetBtn" class="opt-btn on" type="button" style="padding:10px 16px">設定</button>
+            <button id="tOffBtn" class="opt-btn" type="button" style="padding:10px 12px">解除</button>
+          </div>
+          <div class="chips" id="tChips"></div>
+        </section>
+
+        <!-- 5. Reference Pinning & Demo Posture & Zen Mode -->
+        <section class="sec">
+          <label class="toggle-row">
+            <div>
+              タップで基準面をピン留め
+              <small>画面タップで現在の角度を基準面として重ねます</small>
+            </div>
+            <input id="refPinToggle" type="checkbox" style="width:18px;height:18px;accent-color:var(--alpha)">
+          </label>
+
+          <div id="demoPostureSec" class="seg-grid cols-2" hidden>
+            <button type="button" class="opt-btn" data-d="flat" aria-pressed="true">デモ姿勢：平置き</button>
+            <button type="button" class="opt-btn" data-d="up" aria-pressed="false">デモ姿勢：立てる</button>
+          </div>
+
+          <button id="zenBtn" class="opt-btn" type="button" style="padding:11px;border-color:rgba(255,255,255,0.22);color:#fff">
+            鑑賞モード（UIをすべて非表示）
+          </button>
+        </section>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- Start Gate (Sensor Permission) -->
+  <div id="gate" role="button" tabindex="0" aria-label="タップして開始">
+    <h1>三体・立体水準儀</h1>
+    <div class="sub">TRISOLARIS SPATIAL LEVEL</div>
+    <p>
+      現実空間に浮かぶ巨大な天球の中で、3つの恒星が光の平面ヴェールを描きます。<br>
+      スマホを傾けると空間ポテンシャルが歪み、軌道が変化。<br>
+      星を結ぶ辺が水平に揃うと虹色の「水平共鳴」が走ります。
+    </p>
+    <span id="start">タップして観測を開始</span>
+  </div>
+
+  <script>
+  (() => {
+    const D2R = Math.PI / 180;
+    const R2D = 180 / Math.PI;
+    const $ = id => document.getElementById(id);
+
+    const app = $('app'), stage = $('stage'), cv = $('cv'), gate = $('gate'), hint = $('hint');
+    const cam = $('cam'), arBtn = $('arBtn'), sheet = $('sheet');
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const norm3 = v => { const n = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/n, v[1]/n, v[2]/n]; };
+    const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+    const cross3 = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    const qMul = (a, b) => [
+      a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3],
+      a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2],
+      a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1],
+      a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]
+    ];
+    const qNorm = a => { const n = Math.hypot(a[0], a[1], a[2], a[3]) || 1; return [a[0]/n, a[1]/n, a[2]/n, a[3]/n]; };
+    const qInvRot = (q, v) => {
+      const c = [q[0], -q[1], -q[2], -q[3]];
+      const r = qMul(qMul(c, [0, v[0], v[1], v[2]]), q);
+      return [r[1], r[2], r[3]];
+    };
+    function qFromTo(u, v) {
+      const d = dot3(u, v);
+      if (d < -0.9999) return [0, 1, 0, 0];
+      const c = cross3(u, v);
+      return qNorm([1 + d, c[0], c[1], c[2]]);
+    }
+
+    // =========================================================================
+    // 1. SENSOR FUSION (Mahony Complementary Filter + 360° World Quaternion)
+    // =========================================================================
+    let raw = null, g = [0.04, -0.02, -1], source = 'demo', lastOrient = null, vote = -4, alive = false;
+    let q = null, gyroVote = 0, gyroOK = false, prevA = null, lastFuse = 0;
+    let orientAlpha = 0, orientBeta = 0, orientGamma = 0, hasOrient = false;
+
+    const orientDown = (b, gm) => {
+      const B = b * D2R, G = gm * D2R;
+      return [Math.sin(G) * Math.cos(B), -Math.sin(B), -Math.cos(B) * Math.cos(G)];
+    };
+
+    function onOrient(e) {
+      if (e.beta == null || e.gamma == null) return;
+      orientAlpha = e.alpha || 0;
+      orientBeta = e.beta;
+      orientGamma = e.gamma;
+      hasOrient = true;
+      lastOrient = orientDown(e.beta, e.gamma);
+      alive = true;
+      if (source !== 'motion') {
+        raw = lastOrient;
+        source = 'orient';
+        updateSensorBadge();
+      }
+    }
+
+    function onMotion(e) {
+      const a = e.accelerationIncludingGravity;
+      if (!a || a.x == null || a.y == null || a.z == null) return;
+      const n = Math.hypot(a.x, a.y, a.z);
+      if (n < 2) return;
+      const v = [a.x / n, a.y / n, a.z / n];
+      if (lastOrient) {
+        const d = v[1] * lastOrient[1] + v[2] * lastOrient[2];
+        if (Math.abs(d) > 0.3) vote = Math.max(-40, Math.min(40, vote + (d > 0 ? 1 : -1)));
+      }
+      const s = vote >= 0 ? 1 : -1;
+      raw = [v[0] * s, v[1] * s, v[2] * s];
+      source = 'motion';
+      alive = true;
+      fuse(raw, n / 9.81, e.rotationRate);
+      updateSensorBadge();
+    }
+
+    function fuse(a, gN, rr) {
+      const now = performance.now();
+      const dt = lastFuse ? Math.min(0.1, (now - lastFuse) / 1000) : 0;
+      lastFuse = now;
+      if (!q) {
+        q = qFromTo(a, [0, 0, -1]);
+        prevA = a;
+        return;
+      }
+      let w = [0, 0, 0];
+      if (rr && rr.alpha != null && rr.beta != null && rr.gamma != null) {
+        const rawW = [rr.beta * D2R, rr.gamma * D2R, rr.alpha * D2R];
+        const da = [a[0] - prevA[0], a[1] - prevA[1], a[2] - prevA[2]];
+        const pred = cross3(a, rawW);
+        if (Math.hypot(rawW[0], rawW[1], rawW[2]) > 0.5 && Math.hypot(da[0], da[1], da[2]) > 0.004 && Math.abs(gN - 1) < 0.16) {
+          const d = dot3(pred, da);
+          if (Math.abs(d) > 1e-6) gyroVote = Math.max(-30, Math.min(30, gyroVote + (d > 0 ? 1 : -1)));
+        }
+        if (!gyroOK && Math.abs(gyroVote) >= 5) gyroOK = true;
+        if (gyroOK) {
+          const sg = gyroVote >= 0 ? 1 : -1;
+          w = [rawW[0] * sg, rawW[1] * sg, rawW[2] * sg];
+        }
+      }
+      prevA = a;
+      const dPred = qInvRot(q, [0, 0, -1]);
+      const err = cross3(a, dPred);
+      const trust = Math.exp(-Math.pow((gN - 1) / 0.08, 2));
+      const kp = gyroOK ? 1.4 * trust : 6.0;
+      const wt = [w[0] + kp * err[0], w[1] + kp * err[1], w[2] + kp * err[2]];
+      q = qNorm(qMul(q, [1, wt[0] * dt * 0.5, wt[1] * dt * 0.5, wt[2] * dt * 0.5]));
+    }
+
+    function screenAngle() {
+      const a = (screen.orientation && typeof screen.orientation.angle === 'number')
+        ? screen.orientation.angle
+        : (typeof window.orientation === 'number' ? window.orientation : 0);
+      return a * D2R;
+    }
+
+    function toScreen(v) {
+      const a = screenAngle(), c = Math.cos(a), s = Math.sin(a);
+      return [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+    }
+
+    function updateSensorBadge() {
+      const b = $('sensorBadge'), t = $('sensorTxt');
+      if (source === 'demo') {
+        b.classList.add('demo');
+        t.textContent = 'デモ操作';
+      } else {
+        b.classList.remove('demo');
+        t.textContent = gyroOK ? '360°空間連動' : 'センサー連動';
+      }
+    }
+
+    // Demo Mode virtual 360° phone state
+    let demoBase = 'flat';
+    let simYaw = 18, simPitch = 22, simRoll = 6;
+    const _simEuler = new THREE.Euler();
+    const _simQuat = new THREE.Quaternion();
+    const _worldQuat = new THREE.Quaternion();
+    const _screenZQuat = new THREE.Quaternion();
+    const _qAlignY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2); // Z-up -> Y-up
+    const _tmpVec = new THREE.Vector3();
+
+    function computeDemoQuatAndGravity() {
+      // Virtual phone orientation in Y-up world space
+      const basePitch = demoBase === 'flat' ? 0 : 90;
+      _simEuler.set((basePitch + simPitch) * D2R, simYaw * D2R, simRoll * D2R, 'YXZ');
+      _simQuat.setFromEuler(_simEuler);
+      // world -> screen is inverse of phone-in-world
+      _worldQuat.copy(_simQuat).invert();
+      // Gravity in world is (0, -1, 0), transform to screen space
+      _tmpVec.set(0, -1, 0).applyQuaternion(_worldQuat);
+      return [_tmpVec.x, _tmpVec.y, _tmpVec.z];
+    }
+
+    function computeSensorWorldQuat(gsVec) {
+      const sa = screenAngle();
+      _screenZQuat.setFromAxisAngle(new THREE.Vector3(0, 0, 1), sa);
+
+      if (source === 'motion' && q) {
+        // q maps device -> world (world Z-up). Invert to get world(Z-up) -> device
+        const invQ = new THREE.Quaternion(-q[1], -q[2], -q[3], q[0]);
+        // World(Y-up) -> World(Z-up) is +90° around X (inverse of _qAlignY)
+        const yToZ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+        _worldQuat.copy(_screenZQuat).multiply(invQ).multiply(yToZ);
+      } else if (hasOrient) {
+        // Standard W3C DeviceOrientation Euler ZXY (alpha, beta, gamma)
+        const zee = new THREE.Vector3(0, 0, 1);
+        const euler = new THREE.Euler(orientBeta * D2R, orientAlpha * D2R, -orientGamma * D2R, 'YXZ');
+        const qDev = new THREE.Quaternion().setFromEuler(euler);
+        const qMinusPi2 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+        qDev.multiply(qMinusPi2);
+        _worldQuat.copy(_screenZQuat).multiply(qDev.invert());
+      } else {
+        // Fallback align world -Y to gsVec
+        _worldQuat.setFromUnitVectors(new THREE.Vector3(0, -1, 0), new THREE.Vector3(gsVec[0], gsVec[1], gsVec[2]).normalize());
+      }
+    }
+
+    function enterDemo() {
+      source = 'demo';
+      $('demoNote').hidden = false;
+      $('demoPostureSec').hidden = false;
+      updateSensorBadge();
+    }
+
+    async function startApp() {
+      if (startApp.busy) return;
+      startApp.busy = true;
+      gate.hidden = true;
+
+      const asks = [];
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+        asks.push(DeviceMotionEvent.requestPermission().catch(() => 'denied'));
+      }
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        asks.push(DeviceOrientationEvent.requestPermission().catch(() => 'denied'));
+      }
+      window.addEventListener('deviceorientation', onOrient);
+      window.addEventListener('devicemotion', onMotion);
+      try { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {}); } catch (_) {}
+
+      const res = await Promise.all(asks);
+      const ok = res.some(r => r === 'granted') || asks.length === 0;
+      setTimeout(() => { if (!alive) enterDemo(); }, ok ? 1200 : 50);
+      setTimeout(() => { hint.classList.add('gone'); }, 6500);
+    }
+
+    gate.addEventListener('click', startApp);
+    gate.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startApp(); } });
+
+    // =========================================================================
+    // 2. THREE.JS SCENE: WORLD-ANCHORED CELESTIAL SPHERE + 3-BODY UNIVERSE
+    // =========================================================================
+    const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 60);
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.75));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.7);
+    dirLight.position.set(-2, 3, 4);
+    scene.add(dirLight);
+
+    // worldGroup is anchored to real-world 3D space (Y = real-world UP, Y=0 = real-world HORIZON)
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    // phoneGroup stays fixed to the phone (used for stacked reference planes)
+    const phoneGroup = new THREE.Group();
+    scene.add(phoneGroup);
+
+    const R = 1.0;
+
+    // --- 2A. Giant Smoked-Glass Celestial Sphere (Fresnel + Iridescent Resonance) ---
+    const glassMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uResonance: { value: 0.0 },
+        uTime: { value: 0.0 },
+        uLevel: { value: 0.0 }
+      },
+      vertexShader: `
+        varying vec3 vN;
+        varying vec3 vV;
+        varying vec3 vLocal;
+        void main() {
+          vLocal = position;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vN = normalize(normalMatrix * normal);
+          vV = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform float uResonance;
+        uniform float uTime;
+        uniform float uLevel;
+        varying vec3 vN;
+        varying vec3 vV;
+        varying vec3 vLocal;
+
+        vec3 prism(float h) {
+          return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+        }
+
+        void main() {
+          float ndv = abs(dot(normalize(vN), normalize(vV)));
+          float fresnel = pow(1.0 - ndv, 2.7);
+          float innerDark = (1.0 - fresnel) * 0.22;
+
+          // Subtle iridescent prism sheen along rim & equator
+          float angle = atan(vLocal.z, vLocal.x) / 6.28318 + 0.5;
+          float eqBand = exp(-abs(vLocal.y) * 14.0);
+          vec3 rainbow = prism(angle + uTime * 0.18 + vLocal.y * 0.6);
+
+          vec3 baseRim = mix(vec3(0.75, 0.88, 1.0), vec3(0.35, 1.0, 0.65), uLevel);
+          vec3 rimCol = mix(baseRim, rainbow, 0.32 + 0.62 * uResonance);
+
+          float spec = pow(max(dot(normalize(vN), normalize(vec3(-0.35, 0.62, 0.70))), 0.0), 64.0);
+          float eqGlow = eqBand * (0.12 + 0.55 * uResonance);
+
+          vec3 col = vec3(0.02, 0.03, 0.06) * innerDark
+                   + rimCol * (fresnel * (0.72 + 0.55 * uResonance) + eqGlow)
+                   + vec3(1.0) * spec * 0.75;
+
+          float alpha = clamp(innerDark + fresnel * (0.68 + 0.28 * uResonance) + eqGlow * 0.7 + spec * 0.5, 0.0, 0.92);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `
+    });
+    const glassSphere = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 48), glassMat);
+    glassSphere.renderOrder = 15;
+    worldGroup.add(glassSphere);
+
+    // --- 2B. Meridian, Latitude & Graduated Equator Wireframe Rings ---
+    const wireGroup = new THREE.Group();
+    worldGroup.add(wireGroup);
+
+    const mkWireRing = (radius, opacity, color = 0x94a3b8) =>
+      new THREE.Mesh(
+        new THREE.TorusGeometry(radius, 0.0038, 8, 128),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
+      );
+
+    // Real-world Equator (y = 0)
+    const eqRing = mkWireRing(R * 1.003, 0.42, 0xcbd5e1);
+    eqRing.rotation.x = Math.PI / 2;
+    wireGroup.add(eqRing);
+
+    // Vertical Cardinal Meridians
+    const mer1 = mkWireRing(R * 1.002, 0.16);
+    wireGroup.add(mer1);
+    const mer2 = mkWireRing(R * 1.002, 0.16);
+    mer2.rotation.y = Math.PI / 2;
+    wireGroup.add(mer2);
+
+    // +/- 30° Latitude Rings
+    [-30, 30].forEach(deg => {
+      const rad = R * Math.cos(deg * D2R) * 1.002;
+      const lat = mkWireRing(rad, 0.12);
+      lat.rotation.x = Math.PI / 2;
+      lat.position.y = R * Math.sin(deg * D2R);
+      wireGroup.add(lat);
+    });
+
+    // Graduated 10° Degree Ticks around the Equator
+    const tickMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.45, depthWrite: false });
+    for (let d = 0; d < 360; d += 10) {
+      const len = d % 90 === 0 ? 0.075 : d % 30 === 0 ? 0.048 : 0.026;
+      const t = new THREE.Mesh(new THREE.BoxGeometry(len, 0.004, 0.004), tickMat);
+      const a = d * D2R;
+      t.position.set(Math.cos(a) * (R * 1.02), 0, Math.sin(a) * (R * 1.02));
+      t.rotation.y = -a;
+      wireGroup.add(t);
+    }
+
+    // --- 2C. Real-World Equatorial Horizon Plane & Horizontal Resonance Prism Ring ---
+    const eqTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 512;
+      const x = c.getContext('2d');
+      x.clearRect(0, 0, 512, 512);
+      x.strokeStyle = 'rgba(226, 232, 240, 0.16)';
+      x.lineWidth = 1.5;
+      for (let r = 64; r <= 240; r += 64) {
+        x.beginPath(); x.arc(256, 256, r, 0, Math.PI * 2); x.stroke();
+      }
+      x.beginPath();
+      x.moveTo(256, 16); x.lineTo(256, 496);
+      x.moveTo(16, 256); x.lineTo(496, 256);
+      x.stroke();
+      return new THREE.CanvasTexture(c);
+    })();
+
+    const horizonPlane = new THREE.Mesh(
+      new THREE.CircleGeometry(R * 0.99, 96),
+      new THREE.MeshBasicMaterial({ map: eqTex, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false })
+    );
+    horizonPlane.rotation.x = -Math.PI / 2;
+    worldGroup.add(horizonPlane);
+
+    // Custom GLSL Horizontal Resonance Prism Ring
+    const prismRingMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uResonance: { value: 0.0 },
+        uTime: { value: 0.0 }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uResonance;
+        uniform float uTime;
+        varying vec2 vUv;
+        vec3 prism(float h) {
+          return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+        }
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          float ang = atan(p.y, p.x) / 6.28318 + 0.5;
+          float ring = exp(-pow((r - 0.96) * 26.0, 2.0));
+          float wave = exp(-pow((r - fract(uTime * 0.65)) * 18.0, 2.0)) * uResonance * 0.6;
+          vec3 col = prism(ang + uTime * 0.35);
+          float a = (ring * (0.14 + 0.85 * uResonance) + wave) * step(r, 1.0);
+          if (a < 0.005) discard;
+          gl_FragColor = vec4(col * a, a);
+        }
+      `
+    });
+    const prismRing = new THREE.Mesh(new THREE.PlaneGeometry(R * 2.04, R * 2.04), prismRingMat);
+    prismRing.rotation.x = -Math.PI / 2;
+    prismRing.renderOrder = 14;
+    worldGroup.add(prismRing);
+
+    // Luminous Gravity Potential Bubble on the equatorial plane
+    const potBubble = new THREE.Mesh(
+      new THREE.SphereGeometry(0.042, 20, 16),
+      new THREE.MeshBasicMaterial({ color: 0x38f2ff, transparent: true, opacity: 0.82 })
+    );
+    worldGroup.add(potBubble);
+
+    // --- 2D. Central Large Angle Readout Sprite (1024x512, depthTest: false) ---
+    const numCv = document.createElement('canvas');
+    numCv.width = 1024; numCv.height = 512;
+    const numCtx = numCv.getContext('2d');
+    const numTex = new THREE.CanvasTexture(numCv);
+    const numSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: numTex, transparent: true, depthTest: false, depthWrite: false
+    }));
+    numSprite.renderOrder = 30;
+    numSprite.scale.set(1.38, 0.69, 1);
+    scene.add(numSprite);
+
+    let lastNumKey = '';
+    function drawCenterNum(txt, unitS, wide, color) {
+      const key = txt + '|' + unitS + '|' + color;
+      if (key === lastNumKey) return;
+      lastNumKey = key;
+      const c = numCtx;
+      const F = getComputedStyle(document.documentElement).getPropertyValue('--font');
+      c.clearRect(0, 0, 1024, 512);
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.font = `200 225px ${F}`;
+      const w = c.measureText(txt).width;
+      c.font = wide ? `400 82px ${F}` : `200 225px ${F}`;
+      const uw = c.measureText(unitS).width;
+      const x0 = 512 - (wide ? (w + uw + 14) / 2 - w / 2 : 0);
+
+      c.shadowColor = 'rgba(0, 0, 0, 0.82)';
+      c.shadowBlur = 22;
+      c.font = `200 225px ${F}`;
+      c.fillStyle = color;
+      c.fillText(txt, x0, 266);
+
+      c.font = wide ? `400 82px ${F}` : `200 225px ${F}`;
+      c.textAlign = 'left';
+      c.fillText(unitS, x0 + w / 2 + (wide ? 14 : 0), wide ? 298 : 266);
+      numTex.needsUpdate = true;
+    }
+
+    // --- 2E. Optional Stacked Reference Planes (fixed to phoneGroup) ---
+    const REF_COLORS = ['#ff3b30', '#ff9f0a', '#ffd60a', '#bf5af2', '#64d2ff', '#ff6ec7'];
+    const refs = [];
+    let refPinEnabled = false;
+    const Z_AXIS = new THREE.Vector3(0, 0, 1);
+
+    function mkRefMesh(color, idx) {
+      const rad = R * (1.06 + idx * 0.04);
+      const grp = new THREE.Group();
+      grp.add(new THREE.Mesh(
+        new THREE.CircleGeometry(rad, 96),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })
+      ));
+      grp.add(new THREE.Mesh(
+        new THREE.TorusGeometry(rad, 0.008, 8, 128),
+        new THREE.MeshBasicMaterial({ color })
+      ));
+      phoneGroup.add(grp);
+      return grp;
+    }
+
+    function addRefPlane() {
+      if (refs.length >= REF_COLORS.length) return;
+      const color = REF_COLORS[refs.length];
+      refs.push({ v: gs.slice(), color, mesh: mkRefMesh(color, refs.length) });
+      renderRefUI();
+    }
+    function popRefPlane() {
+      const r = refs.pop();
+      if (r) phoneGroup.remove(r.mesh);
+      renderRefUI();
+    }
+    function clearRefPlanes() {
+      while (refs.length) popRefPlane();
+    }
+    function renderRefUI() {
+      const el = $('refs');
+      el.innerHTML = '';
+      el.hidden = !refs.length;
+      if (!refs.length) return;
+      const acts = document.createElement('div');
+      acts.className = 'acts';
+      const u = document.createElement('button'); u.textContent = '↶ 1つ消す';
+      const a = document.createElement('button'); a.textContent = 'すべて消す';
+      [u, a].forEach(b => b.addEventListener('pointerdown', e => e.stopPropagation()));
+      u.addEventListener('click', e => { e.stopPropagation(); popRefPlane(); });
+      a.addEventListener('click', e => { e.stopPropagation(); clearRefPlanes(); });
+      acts.append(u, a);
+      el.appendChild(acts);
+    }
+
+    // =========================================================================
+    // 3. THREE-BODY SYSTEM + PLANAR TRAJECTORY VEIL (光膜ヴェール)
+    // =========================================================================
+    const STAR_CFG = [
+      { id: 'alpha', hex: 0x38f2ff, col: new THREE.Color(0x38f2ff) },
+      { id: 'beta',  hex: 0xffd166, col: new THREE.Color(0xffd166) },
+      { id: 'gamma', hex: 0xff3b7a, col: new THREE.Color(0xff3b7a) }
+    ];
+
+    function createGlowTex(hex, power = 2.4) {
+      const sz = 128, c = document.createElement('canvas');
+      c.width = c.height = sz;
+      const ctx = c.getContext('2d'), img = ctx.createImageData(sz, sz), d = img.data;
+      const col = new THREE.Color(hex);
+      const half = sz * 0.5;
+      for (let y = 0; y < sz; y++) {
+        for (let x = 0; x < sz; x++) {
+          const dist = Math.hypot((x - half) / half, (y - half) / half);
+          const idx = (y * sz + x) * 4;
+          if (dist >= 1) { d[idx + 3] = 0; continue; }
+          const f = Math.pow(1 - dist, power);
+          const core = Math.pow(Math.max(0, 1 - dist * 2.3), 2);
+          d[idx]     = Math.min(255, (col.r + (1 - col.r) * core) * 255);
+          d[idx + 1] = Math.min(255, (col.g + (1 - col.g) * core) * 255);
+          d[idx + 2] = Math.min(255, (col.b + (1 - col.b) * core) * 255);
+          d[idx + 3] = Math.min(255, f * 255);
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      return new THREE.CanvasTexture(c);
+    }
+
+    // 3 Celestial Bodies inside worldGroup
+    const bodies = [
+      { mass: 1.0, pos: new THREE.Vector3(), vel: new THREE.Vector3() },
+      { mass: 1.0, pos: new THREE.Vector3(), vel: new THREE.Vector3() },
+      { mass: 1.0, pos: new THREE.Vector3(), vel: new THREE.Vector3() }
+    ];
+
+    const starGroups = [];
+    const MAX_ORBIT_PTS = 220;
+    const orbitLines = [];
+    const orbitBuffers = [];
+    let orbitCount = 0;
+
+    STAR_CFG.forEach((cfg, i) => {
+      const grp = new THREE.Group();
+      // Emissive Core
+      grp.add(new THREE.Mesh(
+        new THREE.SphereGeometry(0.036, 20, 20),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      ));
+      // Colored Mantle
+      grp.add(new THREE.Mesh(
+        new THREE.SphereGeometry(0.052, 24, 24),
+        new THREE.MeshBasicMaterial({ color: cfg.hex, transparent: true, opacity: 0.9 })
+      ));
+      // Refractive Dark-Glass Aura Shell
+      grp.add(new THREE.Mesh(
+        new THREE.SphereGeometry(0.088, 24, 24),
+        new THREE.MeshPhongMaterial({ color: cfg.hex, transparent: true, opacity: 0.22, shininess: 90, depthWrite: false })
+      ));
+      // Radial Glow Corona Sprite
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: createGlowTex(cfg.hex, 2.3),
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      }));
+      glow.scale.set(0.36, 0.36, 1);
+      grp.add(glow);
+
+      worldGroup.add(grp);
+      starGroups.push(grp);
+
+      // Orbit Trail Line (pre-allocated)
+      const oGeo = new THREE.BufferGeometry();
+      const oPos = new Float32Array(MAX_ORBIT_PTS * 3);
+      const oCol = new Float32Array(MAX_ORBIT_PTS * 3);
+      oGeo.setAttribute('position', new THREE.BufferAttribute(oPos, 3));
+      oGeo.setAttribute('color', new THREE.BufferAttribute(oCol, 3));
+      oGeo.setDrawRange(0, 0);
+      const oLine = new THREE.Line(oGeo, new THREE.LineBasicMaterial({
+        vertexColors: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false
+      }));
+      oLine.frustumCulled = false;
+      worldGroup.add(oLine);
+      orbitLines.push(oLine);
+      orbitBuffers.push(new Float32Array(MAX_ORBIT_PTS * 3));
+    });
+
+    // --- 3A. Planar Trajectory Veil (Pre-Allocated Ring Buffer: 200 frames) ---
+    const MAX_VEIL = 200;
+    const veilRing = new Float32Array(MAX_VEIL * 9); // 9 floats per frame (3 stars * xyz)
+    let veilHead = 0;
+    let veilCount = 0;
+
+    // Layer 1: Feathered Triangle Echoes (MAX_VEIL triangles = MAX_VEIL * 3 verts)
+    const triPos = new Float32Array(MAX_VEIL * 9);
+    const triCol = new Float32Array(MAX_VEIL * 9);
+    const triBary = new Float32Array(MAX_VEIL * 9);
+    const triAge = new Float32Array(MAX_VEIL * 3);
+
+    for (let s = 0; s < MAX_VEIL; s++) {
+      for (let v = 0; v < 3; v++) {
+        const idx = (s * 3 + v) * 3;
+        triCol[idx] = STAR_CFG[v].col.r;
+        triCol[idx + 1] = STAR_CFG[v].col.g;
+        triCol[idx + 2] = STAR_CFG[v].col.b;
+        triBary[idx] = v === 0 ? 1 : 0;
+        triBary[idx + 1] = v === 1 ? 1 : 0;
+        triBary[idx + 2] = v === 2 ? 1 : 0;
+      }
+    }
+
+    const triGeo = new THREE.BufferGeometry();
+    triGeo.setAttribute('position', new THREE.BufferAttribute(triPos, 3));
+    triGeo.setAttribute('aColor', new THREE.BufferAttribute(triCol, 3));
+    triGeo.setAttribute('aBary', new THREE.BufferAttribute(triBary, 3));
+    triGeo.setAttribute('aAge', new THREE.BufferAttribute(triAge, 1));
+    triGeo.setDrawRange(0, 0);
+
+    const triMat = new THREE.ShaderMaterial({
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uOpacity: { value: 0.85 },
+        uResonance: { value: 0.0 }
+      },
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute vec3 aBary;
+        attribute float aAge;
+        varying vec3 vColor;
+        varying vec3 vBary;
+        varying float vAge;
+        void main() {
+          vColor = aColor;
+          vBary = aBary;
+          vAge = aAge;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        uniform float uResonance;
+        varying vec3 vColor;
+        varying vec3 vBary;
+        varying float vAge;
+        void main() {
+          float edge = min(vBary.x, min(vBary.y, vBary.z));
+          float feather = smoothstep(0.0, 0.25, edge);
+          float fadeIn = smoothstep(0.0, 0.04, vAge);
+          float fadeOut = pow(max(0.0, 1.0 - vAge), 2.2);
+          float a = feather * fadeIn * fadeOut * uOpacity * (0.085 + 0.055 * uResonance);
+          if (a < 0.001) discard;
+          vec3 col = mix(vColor, vec3(1.0, 0.98, 0.92), uResonance * 0.28);
+          gl_FragColor = vec4(col * a, a);
+        }
+      `
+    });
+    const triVeilMesh = new THREE.Mesh(triGeo, triMat);
+    triVeilMesh.frustumCulled = false;
+    worldGroup.add(triVeilMesh);
+
+    // Layer 2: Continuous Swept Silk Ribbons (3 edges * (MAX_VEIL - 1) quads * 6 verts)
+    const MAX_RIBBON_QUADS = (MAX_VEIL - 1) * 3;
+    const ribPos = new Float32Array(MAX_RIBBON_QUADS * 6 * 3);
+    const ribCol = new Float32Array(MAX_RIBBON_QUADS * 6 * 3);
+    const ribAge = new Float32Array(MAX_RIBBON_QUADS * 6);
+
+    const ribGeo = new THREE.BufferGeometry();
+    ribGeo.setAttribute('position', new THREE.BufferAttribute(ribPos, 3));
+    ribGeo.setAttribute('aColor', new THREE.BufferAttribute(ribCol, 3));
+    ribGeo.setAttribute('aAge', new THREE.BufferAttribute(ribAge, 1));
+    ribGeo.setDrawRange(0, 0);
+
+    const ribMat = new THREE.ShaderMaterial({
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uOpacity: { value: 0.85 },
+        uResonance: { value: 0.0 }
+      },
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aAge;
+        varying vec3 vColor;
+        varying float vAge;
+        void main() {
+          vColor = aColor;
+          vAge = aAge;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        uniform float uResonance;
+        varying vec3 vColor;
+        varying float vAge;
+        void main() {
+          float fade = pow(max(0.0, 1.0 - vAge), 2.1);
+          float a = fade * uOpacity * (0.14 + 0.1 * uResonance);
+          if (a < 0.001) discard;
+          gl_FragColor = vec4(vColor * a, a);
+        }
+      `
+    });
+    const ribMesh = new THREE.Mesh(ribGeo, ribMat);
+    ribMesh.frustumCulled = false;
+    worldGroup.add(ribMesh);
+
+    // --- 3B. Live Active Triangle + 3 Glowing Edge Lines + Centroid Clinometer Ring ---
+    const liveTriPos = new Float32Array(9);
+    const liveTriCol = new Float32Array([
+      STAR_CFG[0].col.r, STAR_CFG[0].col.g, STAR_CFG[0].col.b,
+      STAR_CFG[1].col.r, STAR_CFG[1].col.g, STAR_CFG[1].col.b,
+      STAR_CFG[2].col.r, STAR_CFG[2].col.g, STAR_CFG[2].col.b
+    ]);
+    const liveTriGeo = new THREE.BufferGeometry();
+    liveTriGeo.setAttribute('position', new THREE.BufferAttribute(liveTriPos, 3));
+    liveTriGeo.setAttribute('color', new THREE.BufferAttribute(liveTriCol, 3));
+    const liveTriMat = new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false
+    });
+    const liveTriMesh = new THREE.Mesh(liveTriGeo, liveTriMat);
+    liveTriMesh.frustumCulled = false;
+    worldGroup.add(liveTriMesh);
+
+    // 3 individual edge lines so each can flare independently on Horizontal Resonance
+    const edgePairs = [[0, 1], [1, 2], [2, 0]];
+    const edgeLines = edgePairs.map(([a, b]) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array([
+        STAR_CFG[a].col.r, STAR_CFG[a].col.g, STAR_CFG[a].col.b,
+        STAR_CFG[b].col.r, STAR_CFG[b].col.g, STAR_CFG[b].col.b
+      ]), 3));
+      const mat = new THREE.LineBasicMaterial({
+        vertexColors: true, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false
+      });
+      const line = new THREE.Line(geo, mat);
+      line.frustumCulled = false;
+      worldGroup.add(line);
+      return line;
+    });
+
+    // Centroid Clinometer Ring
+    const centroidRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.055, 0.004, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    worldGroup.add(centroidRing);
+
+    // =========================================================================
+    // 4. PHYSICS ENGINE (RK4 + Phone-Tilt Spatial Potential + Containment)
+    // =========================================================================
+    const sim = {
+      preset: 'chaos',
+      potStrength: 1.0,
+      veilMode: 'veil', // 'veil' | 'prism' | 'lines'
+      veilLen: 150,
+      veilOpacity: 0.85,
+      focus: 'all', // 'all' | 'alpha' | 'beta' | 'gamma'
+      tiltVecWorld: new THREE.Vector3()
+    };
+
+    const G_CONST = 0.24;
+    const SOFT2 = 0.018;
+
+    function loadPreset(name) {
+      sim.preset = name;
+      veilCount = 0; veilHead = 0; orbitCount = 0;
+      triGeo.setDrawRange(0, 0);
+      ribGeo.setDrawRange(0, 0);
+      orbitLines.forEach(l => l.geometry.setDrawRange(0, 0));
+
+      if (name === 'figure8') {
+        const s = 0.44, vs = 0.56;
+        bodies[0].pos.set(0.97 * s, 0.12 * s, -0.24 * s);
+        bodies[0].vel.set(0.466 * vs, 0.22 * vs, 0.432 * vs);
+        bodies[1].pos.set(-0.97 * s, -0.12 * s, 0.24 * s);
+        bodies[1].vel.set(0.466 * vs, 0.22 * vs, 0.432 * vs);
+        bodies[2].pos.set(0, 0, 0);
+        bodies[2].vel.set(-0.932 * vs, -0.44 * vs, -0.864 * vs);
+      } else if (name === 'binary') {
+        bodies[0].pos.set(-0.34, 0.06, 0.04);  bodies[0].vel.set(0.02, 0.12, 0.52);
+        bodies[1].pos.set(-0.08, -0.06, -0.04); bodies[1].vel.set(-0.02, -0.12, -0.42);
+        bodies[2].pos.set(0.56, 0.18, 0.12);   bodies[2].vel.set(-0.08, 0.16, -0.28);
+      } else if (name === 'waltz') {
+        const r = 0.46, v = 0.42;
+        for (let i = 0; i < 3; i++) {
+          const a = (i * 2 * Math.PI) / 3;
+          bodies[i].pos.set(r * Math.cos(a), Math.sin(a * 1.5) * 0.14, r * Math.sin(a));
+          bodies[i].vel.set(-v * Math.sin(a), (i === 0 ? 0.14 : -0.07), v * Math.cos(a));
+        }
+      } else {
+        // 3D Chaotic Dance (randomized slight perturbation each reset)
+        for (let i = 0; i < 3; i++) {
+          const r = 0.26 + Math.random() * 0.34;
+          const th = (i * 2 * Math.PI) / 3 + (Math.random() - 0.5) * 0.7;
+          const ph = Math.PI * 0.5 + (Math.random() - 0.5) * 0.9;
+          bodies[i].pos.set(r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph), r * Math.sin(ph) * Math.sin(th));
+          const tan = new THREE.Vector3(-bodies[i].pos.z, (Math.random() - 0.5) * 0.35, bodies[i].pos.x).normalize();
+          bodies[i].vel.copy(tan.multiplyScalar(0.32 + Math.random() * 0.22));
+        }
+      }
+
+      // Zero center-of-mass momentum
+      const comV = new THREE.Vector3();
+      bodies.forEach(b => comV.add(b.vel));
+      comV.divideScalar(3);
+      bodies.forEach(b => b.vel.sub(comV));
+
+      const names = { chaos: '立体カオス', figure8: '8の字共鳴', binary: '双極スイング', waltz: '静謐ワルツ' };
+      $('presetLbl').textContent = names[name] || name;
+      document.querySelectorAll('#presetSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.preset === name)));
+    }
+
+    // Pre-allocated scratch vectors for RK4 (zero GC)
+    const _p0 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const _v0 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const _pT = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const _vT = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const _a1 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const _a2 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const _a3 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const _a4 = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+
+    function calcAcc(posArr, velArr, outAcc) {
+      for (let i = 0; i < 3; i++) outAcc[i].set(0, 0, 0);
+
+      // Mutual 3-body gravity
+      for (let i = 0; i < 3; i++) {
+        for (let j = i + 1; j < 3; j++) {
+          const dx = posArr[j].x - posArr[i].x;
+          const dy = posArr[j].y - posArr[i].y;
+          const dz = posArr[j].z - posArr[i].z;
+          const d2 = dx * dx + dy * dy + dz * dz + SOFT2;
+          const f = G_CONST / (d2 * Math.sqrt(d2));
+          outAcc[i].x += dx * f; outAcc[i].y += dy * f; outAcc[i].z += dz * f;
+          outAcc[j].x -= dx * f; outAcc[j].y -= dy * f; outAcc[j].z -= dz * f;
+        }
+      }
+
+      // Phone-Tilt Spatial Potential + Spherical Containment + Gentle Homeostasis
+      const kPot = sim.potStrength * 0.55;
+      const tx = sim.tiltVecWorld.x * kPot;
+      const ty = sim.tiltVecWorld.y * kPot;
+      const tz = sim.tiltVecWorld.z * kPot;
+
+      for (let i = 0; i < 3; i++) {
+        const p = posArr[i], v = velArr[i];
+        // Spatial potential pull from phone tilt + subtle real vertical height gradient
+        outAcc[i].x += tx;
+        outAcc[i].y += ty - p.y * 0.12 * sim.potStrength;
+        outAcc[i].z += tz;
+
+        // Soft harmonic inner-wall containment (r > 0.68)
+        const r = p.length();
+        if (r > 0.68) {
+          const push = (r - 0.68) * 6.5;
+          outAcc[i].addScaledVector(p, -push / r);
+        }
+        // Subtle central weak well + energy homeostasis so stars dance perpetually
+        outAcc[i].addScaledVector(p, -0.14);
+        const spd = v.length();
+        if (spd > 1.15) outAcc[i].addScaledVector(v, -(spd - 1.15) * 1.4);
+        else if (spd < 0.22 && spd > 0.001) outAcc[i].addScaledVector(v, (0.22 - spd) * 0.45);
+      }
+    }
+
+    function stepPhysics(dt) {
+      for (let i = 0; i < 3; i++) { _p0[i].copy(bodies[i].pos); _v0[i].copy(bodies[i].vel); }
+
+      calcAcc(_p0, _v0, _a1);
+      for (let i = 0; i < 3; i++) {
+        _pT[i].copy(_p0[i]).addScaledVector(_v0[i], dt * 0.5);
+        _vT[i].copy(_v0[i]).addScaledVector(_a1[i], dt * 0.5);
+      }
+      calcAcc(_pT, _vT, _a2);
+      for (let i = 0; i < 3; i++) {
+        _pT[i].copy(_p0[i]).addScaledVector(_vT[i], dt * 0.5);
+        _vT[i].copy(_v0[i]).addScaledVector(_a2[i], dt * 0.5);
+      }
+      calcAcc(_pT, _vT, _a3);
+      for (let i = 0; i < 3; i++) {
+        _pT[i].copy(_p0[i]).addScaledVector(_vT[i], dt);
+        _vT[i].copy(_v0[i]).addScaledVector(_a3[i], dt);
+      }
+      calcAcc(_pT, _vT, _a4);
+
+      for (let i = 0; i < 3; i++) {
+        bodies[i].pos
+          .addScaledVector(_v0[i], dt / 6)
+          .addScaledVector(_vT[i], dt / 6); // combined below accurately
+        // Recompute exact RK4 position & velocity
+        bodies[i].pos.copy(_p0[i])
+          .addScaledVector(_v0[i], dt / 6)
+          .addScaledVector(_v0[i], dt / 3).addScaledVector(_a1[i], dt * dt / 6)
+          .addScaledVector(_v0[i], dt / 3).addScaledVector(_a2[i], dt * dt / 6)
+          .addScaledVector(_vT[i], dt / 6);
+
+        bodies[i].vel.copy(_v0[i])
+          .addScaledVector(_a1[i], dt / 6)
+          .addScaledVector(_a2[i], dt / 3)
+          .addScaledVector(_a3[i], dt / 3)
+          .addScaledVector(_a4[i], dt / 6);
+
+        // Hard safety clamp inside giant sphere
+        const r = bodies[i].pos.length();
+        if (r > 0.84) {
+          bodies[i].pos.multiplyScalar(0.84 / r);
+          bodies[i].vel.multiplyScalar(-0.4);
+        }
+      }
+    }
+
+    function recordHistory() {
+      // Ring buffer for planar veil
+      const base = veilHead * 9;
+      veilRing[base]     = bodies[0].pos.x; veilRing[base + 1] = bodies[0].pos.y; veilRing[base + 2] = bodies[0].pos.z;
+      veilRing[base + 3] = bodies[1].pos.x; veilRing[base + 4] = bodies[1].pos.y; veilRing[base + 5] = bodies[1].pos.z;
+      veilRing[base + 6] = bodies[2].pos.x; veilRing[base + 7] = bodies[2].pos.y; veilRing[base + 8] = bodies[2].pos.z;
+      veilHead = (veilHead + 1) % MAX_VEIL;
+      if (veilCount < MAX_VEIL) veilCount++;
+
+      // Orbit line history
+      for (let i = 0; i < 3; i++) {
+        const buf = orbitBuffers[i];
+        const idx = (orbitCount % MAX_ORBIT_PTS) * 3;
+        buf[idx] = bodies[i].pos.x; buf[idx + 1] = bodies[i].pos.y; buf[idx + 2] = bodies[i].pos.z;
+      }
+      orbitCount++;
+    }
+
+    function updateVeilGeometry(resonanceLevel) {
+      const showVeil = sim.veilMode === 'veil';
+      const showPrism = sim.veilMode === 'prism';
+      const showLines = sim.veilMode === 'lines';
+
+      triVeilMesh.visible = showVeil;
+      ribMesh.visible = showVeil || showPrism;
+      liveTriMesh.visible = showVeil || showPrism;
+      orbitLines.forEach(l => { l.visible = showLines; });
+
+      const len = Math.min(veilCount, sim.veilLen);
+      if (len < 2) return;
+
+      // Update Layer 1: Feathered Triangle Echoes
+      if (showVeil) {
+        const posAttr = triGeo.attributes.position;
+        const ageAttr = triGeo.attributes.aAge;
+        for (let i = 0; i < len; i++) {
+          // Oldest to newest
+          const ringIdx = (veilHead - len + i + MAX_VEIL) % MAX_VEIL;
+          const rb = ringIdx * 9;
+          const age = 1.0 - i / (len - 1);
+          const vb = i * 3;
+          posAttr.setXYZ(vb,     veilRing[rb],     veilRing[rb + 1], veilRing[rb + 2]);
+          posAttr.setXYZ(vb + 1, veilRing[rb + 3], veilRing[rb + 4], veilRing[rb + 5]);
+          posAttr.setXYZ(vb + 2, veilRing[rb + 6], veilRing[rb + 7], veilRing[rb + 8]);
+          ageAttr.setX(vb, age); ageAttr.setX(vb + 1, age); ageAttr.setX(vb + 2, age);
+        }
+        posAttr.needsUpdate = true;
+        ageAttr.needsUpdate = true;
+        triGeo.setDrawRange(0, len * 3);
+        triMat.uniforms.uOpacity.value = sim.veilOpacity;
+        triMat.uniforms.uResonance.value = resonanceLevel;
+      }
+
+      // Update Layer 2: Continuous Swept Silk Ribbons
+      if (showVeil || showPrism) {
+        const rLen = showPrism ? Math.min(len, 42) : len;
+        const rPos = ribGeo.attributes.position.array;
+        const rCol = ribGeo.attributes.aColor.array;
+        const rAge = ribGeo.attributes.aAge.array;
+        let vPtr = 0;
+
+        for (let i = 0; i < rLen - 1; i++) {
+          const i0 = (veilHead - rLen + i + MAX_VEIL) % MAX_VEIL;
+          const i1 = (veilHead - rLen + i + 1 + MAX_VEIL) % MAX_VEIL;
+          const b0 = i0 * 9, b1 = i1 * 9;
+          const age0 = 1.0 - i / (rLen - 1);
+          const age1 = 1.0 - (i + 1) / (rLen - 1);
+
+          for (let e = 0; e < 3; e++) {
+            const a = edgePairs[e][0], b = edgePairs[e][1];
+            const ca = STAR_CFG[a].col, cb = STAR_CFG[b].col;
+            const ax0 = veilRing[b0 + a * 3], ay0 = veilRing[b0 + a * 3 + 1], az0 = veilRing[b0 + a * 3 + 2];
+            const bx0 = veilRing[b0 + b * 3], by0 = veilRing[b0 + b * 3 + 1], bz0 = veilRing[b0 + b * 3 + 2];
+            const ax1 = veilRing[b1 + a * 3], ay1 = veilRing[b1 + a * 3 + 1], az1 = veilRing[b1 + a * 3 + 2];
+            const bx1 = veilRing[b1 + b * 3], by1 = veilRing[b1 + b * 3 + 1], bz1 = veilRing[b1 + b * 3 + 2];
+
+            // Quad = 2 triangles (6 verts)
+            const p = vPtr * 3;
+            rPos[p]     = ax0; rPos[p + 1]  = ay0; rPos[p + 2]  = az0;
+            rPos[p + 3] = bx0; rPos[p + 4]  = by0; rPos[p + 5]  = bz0;
+            rPos[p + 6] = bx1; rPos[p + 7]  = by1; rPos[p + 8]  = bz1;
+            rPos[p + 9] = ax0; rPos[p + 10] = ay0; rPos[p + 11] = az0;
+            rPos[p + 12]= bx1; rPos[p + 13] = by1; rPos[p + 14] = bz1;
+            rPos[p + 15]= ax1; rPos[p + 16] = ay1; rPos[p + 17] = az1;
+
+            rCol[p]     = ca.r; rCol[p + 1]  = ca.g; rCol[p + 2]  = ca.b;
+            rCol[p + 3] = cb.r; rCol[p + 4]  = cb.g; rCol[p + 5]  = cb.b;
+            rCol[p + 6] = cb.r; rCol[p + 7]  = cb.g; rCol[p + 8]  = cb.b;
+            rCol[p + 9] = ca.r; rCol[p + 10] = ca.g; rCol[p + 11] = ca.b;
+            rCol[p + 12]= cb.r; rCol[p + 13] = cb.g; rCol[p + 14] = cb.b;
+            rCol[p + 15]= ca.r; rCol[p + 16] = ca.g; rCol[p + 17] = ca.b;
+
+            rAge[vPtr] = age0; rAge[vPtr + 1] = age0; rAge[vPtr + 2] = age1;
+            rAge[vPtr + 3] = age0; rAge[vPtr + 4] = age1; rAge[vPtr + 5] = age1;
+            vPtr += 6;
+          }
+        }
+        ribGeo.attributes.position.needsUpdate = true;
+        ribGeo.attributes.aColor.needsUpdate = true;
+        ribGeo.attributes.aAge.needsUpdate = true;
+        ribGeo.setDrawRange(0, vPtr);
+        ribMat.uniforms.uOpacity.value = showPrism ? sim.veilOpacity * 1.1 : sim.veilOpacity * 0.72;
+        ribMat.uniforms.uResonance.value = resonanceLevel;
+      }
+
+      // Update Orbit Lines if in 'lines' mode
+      if (showLines) {
+        const oLen = Math.min(orbitCount, MAX_ORBIT_PTS);
+        for (let s = 0; s < 3; s++) {
+          const line = orbitLines[s];
+          const pAttr = line.geometry.attributes.position;
+          const cAttr = line.geometry.attributes.color;
+          const buf = orbitBuffers[s];
+          const col = STAR_CFG[s].col;
+          for (let i = 0; i < oLen; i++) {
+            const idx = ((orbitCount - oLen + i) % MAX_ORBIT_PTS) * 3;
+            pAttr.setXYZ(i, buf[idx], buf[idx + 1], buf[idx + 2]);
+            const fade = Math.pow(i / Math.max(1, oLen - 1), 1.8);
+            cAttr.setXYZ(i, col.r * fade, col.g * fade, col.b * fade);
+          }
+          pAttr.needsUpdate = true;
+          cAttr.needsUpdate = true;
+          line.geometry.setDrawRange(0, oLen);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 5. CLINOMETER UNITS, TARGET ANGLE & AR CAMERA
+    // =========================================================================
+    const UNITS = { deg: { s: '°', wide: false }, pct: { s: '%', wide: true }, mmm: { s: 'mm/m', wide: true } };
+    let unit = 'deg', targetDeg = null, lastValue = 0;
+    const fmt1 = v => { const s = (Math.round(v * 10) / 10).toFixed(1); return s === '-0.0' ? '0.0' : s; };
+    const conv = (deg, u = unit) => u === 'deg' ? deg : Math.tan(deg * D2R) * (u === 'pct' ? 100 : 1000);
+    const unconv = (v, u = unit) => u === 'deg' ? v : Math.atan(v / (u === 'pct' ? 100 : 1000)) * R2D;
+    function fmtU(deg, u = unit) {
+      if (u !== 'deg' && Math.abs(deg) >= 89.5) return '—';
+      const v = conv(deg, u);
+      if (u === 'mmm' && Math.abs(v) >= 100) return String(Math.round(v));
+      return fmt1(v);
+    }
+
+    function setUnit(u) {
+      unit = u;
+      document.querySelectorAll('#unitSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.u === u)));
+      updateTargetUI();
+    }
+
+    function updateTargetUI() {
+      $('targetLbl').textContent = targetDeg == null ? '目標なし' : `目標 ${fmtU(targetDeg)}${UNITS[unit].s}`;
+      const chips = $('tChips');
+      chips.innerHTML = '';
+      const addChip = (lbl, fn) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'chip-btn'; b.textContent = lbl;
+        b.addEventListener('click', fn);
+        chips.appendChild(b);
+      };
+      addChip('いまの角度', () => { $('tIn').value = fmtU(Math.abs(lastValue)); });
+      [0, 5, 15, 30, 45].forEach(d => addChip(d + '°', () => { $('tIn').value = fmtU(d); targetDeg = d; updateTargetUI(); }));
+    }
+
+    // AR Mode
+    const CAM_FOV_LONG = 69;
+    let arOn = false, camStream = null;
+    async function setAR(on) {
+      if (on) {
+        try {
+          camStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+            audio: false
+          });
+          cam.srcObject = camStream;
+          await cam.play().catch(() => {});
+          arOn = true;
+          document.body.classList.add('ar');
+        } catch (_) {
+          $('mode').textContent = 'カメラへのアクセスが許可されませんでした';
+          arOn = false;
+        }
+      } else {
+        arOn = false;
+        document.body.classList.remove('ar');
+        if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+        cam.srcObject = null;
+      }
+      arBtn.classList.toggle('ar-on', arOn);
+      arBtn.setAttribute('aria-pressed', String(arOn));
+    }
+
+    arBtn.addEventListener('click', () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        $('mode').textContent = 'このブラウザではARカメラを利用できません';
+        return;
+      }
+      setAR(!arOn);
+    });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && arOn) setAR(false); });
+
+    // =========================================================================
+    // 6. POINTER INTERACTION & UI BINDINGS
+    // =========================================================================
+    let ptr = null;
+    stage.addEventListener('pointerdown', e => {
+      if (!gate.hidden) return;
+      ptr = { x: e.clientX, y: e.clientY, yaw: simYaw, pitch: simPitch, roll: simRoll, moved: false };
+      stage.setPointerCapture(e.pointerId);
+    });
+
+    stage.addEventListener('pointermove', e => {
+      if (!ptr) return;
+      const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
+      if (!ptr.moved && Math.hypot(dx, dy) > 5) ptr.moved = true;
+      if (!ptr.moved) return;
+      if (source === 'demo') {
+        simYaw = ptr.yaw + dx * 0.35;
+        simPitch = Math.max(-85, Math.min(85, ptr.pitch + dy * 0.32));
+        simRoll = Math.max(-45, Math.min(45, ptr.roll + dx * 0.14));
+      }
+    });
+
+    stage.addEventListener('pointerup', () => {
+      if (ptr && !ptr.moved && refPinEnabled) addRefPlane();
+      ptr = null;
+    });
+    stage.addEventListener('pointercancel', () => { ptr = null; });
+
+    // Focus Switcher
+    document.querySelectorAll('[data-focus]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        sim.focus = btn.dataset.focus;
+        document.querySelectorAll('[data-focus]').forEach(o => o.setAttribute('aria-pressed', String(o === btn)));
+      });
+    });
+
+    // Veil Style Cycle
+    const VEIL_ORDER = ['veil', 'prism', 'lines'];
+    const VEIL_SHORT = { veil: '光膜', prism: 'プリズム', lines: '線' };
+    const VEIL_FULL = { veil: '光膜ヴェール', prism: 'プリズム面', lines: '軌道線' };
+    $('veilBtn').addEventListener('click', () => {
+      sim.veilMode = VEIL_ORDER[(VEIL_ORDER.indexOf(sim.veilMode) + 1) % VEIL_ORDER.length];
+      $('veilBtn').textContent = VEIL_SHORT[sim.veilMode];
+      $('veilModeLbl').textContent = VEIL_FULL[sim.veilMode];
+    });
+
+    // Reset / Regenerate
+    $('resetBtn').addEventListener('click', () => loadPreset(sim.preset));
+
+    // Settings Sheet
+    $('settingsBtn').addEventListener('click', () => { sheet.hidden = false; updateTargetUI(); });
+    $('sheetClose').addEventListener('click', () => { sheet.hidden = true; });
+    sheet.addEventListener('click', e => { if (e.target === sheet) sheet.hidden = true; });
+
+    // Spatial Potential Strength
+    function setPot(v) {
+      sim.potStrength = v;
+      $('potSlider').value = v;
+      $('potSliderLbl').textContent = v.toFixed(2);
+      const lbl = v === 0 ? 'オフ' : v < 0.75 ? '弱' : v < 1.4 ? '標準' : '強';
+      $('potVal').textContent = `${lbl} (${v.toFixed(2)})`;
+      document.querySelectorAll('#potSeg button').forEach(b =>
+        b.setAttribute('aria-pressed', String(Math.abs(parseFloat(b.dataset.pot) - v) < 0.08))
+      );
+    }
+    document.querySelectorAll('#potSeg button').forEach(b => b.addEventListener('click', () => setPot(parseFloat(b.dataset.pot))));
+    $('potSlider').addEventListener('input', e => setPot(parseFloat(e.target.value)));
+
+    // Veil Sliders
+    $('veilLenSlider').addEventListener('input', e => {
+      sim.veilLen = parseInt(e.target.value, 10);
+      $('veilLenLbl').textContent = sim.veilLen;
+    });
+    $('veilOpSlider').addEventListener('input', e => {
+      sim.veilOpacity = parseFloat(e.target.value);
+      $('veilOpLbl').textContent = sim.veilOpacity.toFixed(2);
+    });
+
+    // Presets
+    document.querySelectorAll('#presetSeg button').forEach(b => b.addEventListener('click', () => loadPreset(b.dataset.preset)));
+
+    // Units & Target
+    document.querySelectorAll('#unitSeg button').forEach(b => b.addEventListener('click', () => setUnit(b.dataset.u)));
+    $('tSetBtn').addEventListener('click', () => {
+      const v = parseFloat($('tIn').value);
+      if (isFinite(v)) { targetDeg = Math.min(89, Math.abs(unconv(v))); updateTargetUI(); }
+    });
+    $('tOffBtn').addEventListener('click', () => { targetDeg = null; $('tIn').value = ''; updateTargetUI(); });
+
+    // Ref Pinning Toggle
+    $('refPinToggle').addEventListener('change', e => { refPinEnabled = e.target.checked; });
+
+    // Demo Posture Toggle
+    document.querySelectorAll('#demoPostureSec button').forEach(b => {
+      b.addEventListener('click', () => {
+        demoBase = b.dataset.d;
+        simPitch = 16; simRoll = 5;
+        document.querySelectorAll('#demoPostureSec button').forEach(o => o.setAttribute('aria-pressed', String(o === b)));
+      });
+    });
+
+    // Zen Mode
+    $('zenBtn').addEventListener('click', () => { sheet.hidden = true; document.body.classList.add('zen'); });
+    $('zenRestore').addEventListener('click', () => { document.body.classList.remove('zen'); });
+
+    // Resize Observer
+    let W = 1, H = 1;
+    function resize() {
+      W = stage.clientWidth || window.innerWidth;
+      H = stage.clientHeight || window.innerHeight;
+      renderer.setSize(W, H, false);
+      camera.aspect = W / Math.max(1, H);
+      camera.updateProjectionMatrix();
+    }
+    new ResizeObserver(resize).observe(stage);
+    resize();
+
+    // =========================================================================
+    // 7. MAIN 60FPS ANIMATION LOOP
+    // =========================================================================
+    let gs = [0, 0, -1], mode = 'flat', isLevel = false, shown = 0, shownAt = 0;
+    let textRot = 0, textRotTarget = 0;
+    let resonanceSmooth = 0;
+    let lastT = performance.now(), frameN = 0;
+
+    const camLookTarget = new THREE.Vector3();
+    const camPosTarget = new THREE.Vector3(0, 0, 3.8);
+    const camCurrentLook = new THREE.Vector3();
+    const _vA = new THREE.Vector3(), _vB = new THREE.Vector3(), _nTri = new THREE.Vector3();
+    const _worldStarPos = new THREE.Vector3();
+
+    const edgePills = [$('pillAB'), $('pillBC'), $('pillCA')];
+    const edgeAngEls = [$('angAB'), $('angBC'), $('angCA')];
+
+    loadPreset('chaos');
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.max(0.001, Math.min(0.045, (now - lastT) / 1000));
+      lastT = now;
+      frameN++;
+      const timeSec = now * 0.001;
+
+      // 1. Sensor / Demo Gravity & 360° World-Anchored Orientation
+      if (source === 'demo') {
+        gs = computeDemoQuatAndGravity();
+      } else {
+        const fused = source === 'motion' && q;
+        if (fused) {
+          g = qInvRot(q, [0, 0, -1]);
+        } else if (raw) {
+          const a = 1 - Math.exp(-dt / 0.14);
+          g = norm3([g[0] + (raw[0] - g[0]) * a, g[1] + (raw[1] - g[1]) * a, g[2] + (raw[2] - g[2]) * a]);
+        }
+        gs = toScreen(g);
+        computeSensorWorldQuat(gs);
+      }
+
+      // Apply 360° real-world orientation to the giant celestial sphere & 3-body universe
+      worldGroup.quaternion.slerp(_worldQuat, reduceMotion ? 1.0 : 0.25);
+
+      // 2. Clinometer Readings (0.1° resolution)
+      const [gx, gy, gz] = gs;
+      const tilt = Math.acos(Math.min(1, Math.abs(gz))) * R2D;
+      if (mode === 'flat' && tilt > 50) mode = 'up';
+      else if (mode === 'up' && tilt < 40) mode = 'flat';
+
+      const activeRef = refs.length ? refs[refs.length - 1].v : null;
+      const port = Math.abs(gy) >= Math.abs(gx);
+      let value;
+      if (activeRef) {
+        value = Math.acos(Math.max(-1, Math.min(1, dot3(gs, activeRef)))) * R2D;
+      } else if (mode === 'flat') {
+        value = tilt;
+      } else {
+        const rollDeg = Math.atan2(-gy, gx) * R2D - 90;
+        value = -(((rollDeg + 45) % 90 + 90) % 90 - 45);
+      }
+      if (Math.abs(value - shown) >= 0.06 || now - shownAt > 350) { shown = value; shownAt = now; }
+      const absv = Math.abs(shown);
+      lastValue = shown;
+
+      const miss = targetDeg == null ? absv : Math.abs(absv - targetDeg);
+      if (!isLevel && miss < 0.25) isLevel = true;
+      else if (isLevel && miss >= 0.45) isLevel = false;
+      app.classList.toggle('level', isLevel);
+
+      // Rotate central number with the real horizon
+      const roll = Math.atan2(-gy, gx) * R2D - 90;
+      if (mode === 'up') textRotTarget = roll * D2R;
+      else if (tilt > 20) textRotTarget = Math.round(roll / 90) * 90 * D2R;
+      let dr = Math.atan2(Math.sin(textRotTarget - textRot), Math.cos(textRotTarget - textRot));
+      textRot += dr * (1 - Math.exp(-dt / 0.12));
+      numSprite.material.rotation = -textRot;
+
+      // Update stacked reference planes
+      refs.forEach(r => r.mesh.quaternion.setFromUnitVectors(Z_AXIS, new THREE.Vector3(-r.v[0], -r.v[1], -r.v[2])));
+
+      // 3. Phone-Tilt Spatial Potential Vector (mapped into worldGroup space)
+      // Phone tilt drives a smooth horizontal slope vector inside the sphere
+      const tiltScreen = new THREE.Vector3(gx, gy, 0);
+      if (mode === 'up') tiltScreen.set(gx, 0, gz);
+      sim.tiltVecWorld.copy(tiltScreen).applyQuaternion(worldGroup.quaternion.clone().invert());
+      // Place luminous gravity potential bubble on the equatorial plane
+      const bubX = Math.max(-0.85, Math.min(0.85, sim.tiltVecWorld.x * 1.35));
+      const bubZ = Math.max(-0.85, Math.min(0.85, sim.tiltVecWorld.z * 1.35));
+      potBubble.position.set(bubX, 0.02, bubZ);
+      potBubble.visible = sim.potStrength > 0.01;
+
+      // 4. Step 3-Body RK4 Physics (3 substeps for crisp accuracy)
+      const subDt = 0.011;
+      for (let s = 0; s < 3; s++) stepPhysics(subDt);
+      if (frameN % 2 === 0) recordHistory();
+
+      // Update 3 Star Meshes & Live Triangle
+      const lPos = liveTriGeo.attributes.position;
+      const cx = (bodies[0].pos.x + bodies[1].pos.x + bodies[2].pos.x) / 3;
+      const cy = (bodies[0].pos.y + bodies[1].pos.y + bodies[2].pos.y) / 3;
+      const cz = (bodies[0].pos.z + bodies[1].pos.z + bodies[2].pos.z) / 3;
+
+      for (let i = 0; i < 3; i++) {
+        starGroups[i].position.copy(bodies[i].pos);
+        lPos.setXYZ(i, bodies[i].pos.x, bodies[i].pos.y, bodies[i].pos.z);
+      }
+      lPos.needsUpdate = true;
+
+      // 5. Real-Time Edge & Plane Inclination Angles + Horizontal Resonance
+      let anyEdgeRes = false;
+      for (let e = 0; e < 3; e++) {
+        const a = edgePairs[e][0], b = edgePairs[e][1];
+        const pa = bodies[a].pos, pb = bodies[b].pos;
+        const ep = edgeLines[e].geometry.attributes.position;
+        ep.setXYZ(0, pa.x, pa.y, pa.z);
+        ep.setXYZ(1, pb.x, pb.y, pb.z);
+        ep.needsUpdate = true;
+
+        // Inclination to real-world horizontal (y = 0 in worldGroup)
+        const dy = Math.abs(pb.y - pa.y);
+        const len = pa.distanceTo(pb) || 0.0001;
+        const incDeg = Math.asin(Math.min(1, dy / len)) * R2D;
+        const isRes = incDeg <= 2.5;
+        if (isRes) anyEdgeRes = true;
+
+        // Flare resonant edge in brilliant white-prism
+        edgeLines[e].material.opacity = isRes ? 1.0 : 0.62;
+        if (frameN % 3 === 0) {
+          edgeAngEls[e].textContent = fmt1(incDeg) + '°';
+          edgePills[e].classList.toggle('res', isRes);
+        }
+      }
+
+      // Triangle Plane Inclination (angle between triangle normal and real-world vertical Y)
+      _vA.subVectors(bodies[1].pos, bodies[0].pos);
+      _vB.subVectors(bodies[2].pos, bodies[0].pos);
+      _nTri.crossVectors(_vA, _vB);
+      let planeIncDeg = 0;
+      if (_nTri.lengthSq() > 1e-8) {
+        _nTri.normalize();
+        planeIncDeg = Math.acos(Math.min(1, Math.abs(_nTri.y))) * R2D;
+        centroidRing.position.set(cx, cy, cz);
+        centroidRing.quaternion.setFromUnitVectors(Z_AXIS, _nTri);
+      }
+      const planeRes = planeIncDeg < 6.0;
+
+      // Smooth Horizontal Resonance Intensity
+      const targetRes = (isLevel || planeRes) ? 1.0 : anyEdgeRes ? 0.62 : 0.0;
+      resonanceSmooth += (targetRes - resonanceSmooth) * (1 - Math.exp(-dt / 0.14));
+
+      // Update Shaders & Planar Veil
+      glassMat.uniforms.uResonance.value = resonanceSmooth;
+      glassMat.uniforms.uTime.value = timeSec;
+      glassMat.uniforms.uLevel.value = isLevel ? 1.0 : 0.0;
+
+      prismRingMat.uniforms.uResonance.value = resonanceSmooth;
+      prismRingMat.uniforms.uTime.value = timeSec;
+
+      updateVeilGeometry(resonanceSmooth);
+
+      // 6. Update HUD Text (throttled every 3 frames)
+      if (frameN % 3 === 0) {
+        const sfx = unit === 'deg' ? '°' : UNITS[unit].s;
+        $('ax').textContent = fmtU(Math.asin(Math.max(-1, Math.min(1, gx))) * R2D) + sfx;
+        $('ay').textContent = fmtU(Math.asin(Math.max(-1, Math.min(1, gy))) * R2D) + sfx;
+        $('planeAng').textContent = fmt1(planeIncDeg) + '°';
+
+        const numTxt = fmtU(mode === 'flat' || activeRef ? absv : shown);
+        const numCol = (isLevel || planeRes) ? '#86efac' : anyEdgeRes ? '#e0f2fe' : '#ffffff';
+        drawCenterNum(numTxt, UNITS[unit].s, UNITS[unit].wide, numCol);
+
+        const modeEl = $('mode');
+        let mtxt = '';
+        if (planeRes) mtxt = '✦ 三体平面・水平共鳴 ✦';
+        else if (isLevel) mtxt = targetDeg == null ? '✦ 水平共鳴 0.0° ✦' : `✦ 目標 ${fmtU(targetDeg)}${sfx} 共鳴 ✦`;
+        else if (anyEdgeRes) mtxt = '✧ 恒星ライン 水平共鳴 ✧';
+        else mtxt = (activeRef ? '基準面からの角度' : mode === 'flat' ? '平置き' : port ? '立てる(縦)' : '立てる(横)') + ' ・ 空間ポテンシャル連動';
+
+        modeEl.textContent = mtxt;
+        modeEl.classList.toggle('hit', isLevel || planeRes || anyEdgeRes);
+      }
+
+      // 7. Camera Framing (AR Matched FOV or Focus Star Zoom)
+      if (arOn) {
+        const sw = window.innerWidth, sh = window.innerHeight, sr = stage.getBoundingClientRect();
+        const vw = cam.videoWidth || 1440, vh = cam.videoHeight || 1920;
+        const fLong = (Math.max(vw, vh) / 2) / Math.tan((CAM_FOV_LONG / 2) * D2R);
+        const fScreen = fLong * Math.max(sw / vw, sh / vh);
+        camera.fov = 2 * Math.atan((sh / 2) / fScreen) * R2D;
+        camera.aspect = sw / sh;
+        camera.setViewOffset(sw, sh, sr.left, sr.top, sr.width, sr.height);
+        const dist = R * fScreen / (0.36 * Math.min(sr.width, sr.height));
+        camera.position.set(0, 0, dist);
+        camera.lookAt(0, 0, 0);
+        camera.updateProjectionMatrix();
+        numSprite.visible = true;
+      } else {
+        if (camera.view && camera.view.enabled) {
+          camera.clearViewOffset();
+          camera.fov = 36;
+          camera.aspect = W / Math.max(1, H);
+          camera.updateProjectionMatrix();
+        }
+        const fitDist = 1.32 / Math.tan((camera.fov / 2) * D2R) / Math.min(1, camera.aspect);
+
+        if (sim.focus === 'all') {
+          camLookTarget.set(0, 0, 0);
+          camPosTarget.set(0, 0, fitDist);
+          numSprite.visible = true;
+        } else {
+          const idx = sim.focus === 'alpha' ? 0 : sim.focus === 'beta' ? 1 : 2;
+          _worldStarPos.copy(bodies[idx].pos).applyQuaternion(worldGroup.quaternion);
+          camLookTarget.copy(_worldStarPos);
+          camPosTarget.set(_worldStarPos.x * 0.65, _worldStarPos.y * 0.65, fitDist * 0.56);
+          numSprite.visible = false;
+        }
+
+        const kCam = 1 - Math.exp(-dt / 0.18);
+        camCurrentLook.lerp(camLookTarget, kCam);
+        camera.position.lerp(camPosTarget, kCam);
+        camera.lookAt(camCurrentLook);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  })();
+  </script>
+</body>
+</html>
